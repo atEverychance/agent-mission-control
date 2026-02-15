@@ -1,0 +1,208 @@
+import { execSync } from 'child_process';
+import { LiveSession, Agent } from '../types';
+import { countPheromones, getAgentEmoji } from './pheromones';
+
+/**
+ * Get all active sessions from OpenClaw
+ */
+export async function getSessions(): Promise<LiveSession[]> {
+  try {
+    const result = execSync('openclaw sessions list --json 2>/dev/null || echo "[]"', {
+      encoding: 'utf-8',
+      timeout: 10000
+    });
+    const data = JSON.parse(result);
+    
+    if (!data.sessions || !Array.isArray(data.sessions)) {
+      return [];
+    }
+    
+    return data.sessions.map(parseSession).filter(Boolean);
+  } catch (e) {
+    console.error('Failed to get sessions:', e);
+    return [];
+  }
+}
+
+/**
+ * Parse session data from OpenClaw
+ */
+function parseSession(s: any): LiveSession | null {
+  if (!s || !s.sessionId) return null;
+  
+  const agentName = extractAgentName(s);
+  
+  return {
+    key: s.sessionId || s.key || 'unknown',
+    kind: s.kind || 'unknown',
+    agentName: agentName,
+    model: s.model || 'unknown',
+    tokens: s.totalTokens || s.tokens || 0,
+    messages: s.totalMessages || s.messages || estimateMessages(s.totalTokens),
+    startedAt: s.createdAt ? new Date(s.createdAt) : new Date(),
+    updatedAt: s.updatedAt ? new Date(s.updatedAt) : new Date(),
+    recentMessages: s.recentMessages || []
+  };
+}
+
+/**
+ * Extract agent name from session
+ */
+function extractAgentName(s: any): string {
+  const key = s.sessionId || s.key || '';
+  const label = s.label || s.displayName || '';
+  
+  // Try to extract from session key
+  if (key.includes('trendspotter')) return 'trendspotter';
+  if (key.includes('dr-mito')) return 'dr-mito';
+  if (key.includes('wordsmith')) return 'wordsmith';
+  if (key.includes('latreis') || key.includes('main')) return 'latreis';
+  
+  // Try to extract from label
+  if (label.includes('trendspotter')) return 'trendspotter';
+  if (label.includes('dr-mito')) return 'dr-mito';
+  if (label.includes('wordsmith')) return 'wordsmith';
+  if (label.includes('latreis') || label.includes('main')) return 'latreis';
+  
+  // Try to extract from additional fields
+  if (s.additional?.agentName) return s.additional.agentName;
+  
+  // Default
+  return 'unknown';
+}
+
+/**
+ * Get all agents with their status
+ */
+export async function getAgents(): Promise<Agent[]> {
+  const sessions = await getSessions();
+  const agentList: Agent[] = [];
+  
+  // Known agents in the system
+  const knownAgents = [
+    { id: 'latreis', name: 'Latreis', emoji: '🐾', role: 'Chief of Staff' },
+    { id: 'trendspotter', name: 'trendspotter', emoji: '🐝', role: 'Intelligence' },
+    { id: 'dr-mito', name: 'dr-mito', emoji: '🧬', role: 'Health Research' },
+    { id: 'wordsmith', name: 'wordsmith', emoji: '✒️', role: 'Content' }
+  ];
+  
+  // Create agent entries for known agents
+  for (const known of knownAgents) {
+    const session = sessions.find(s => s.agentName === known.id);
+    const pheromones = countPheromones(known.id);
+    
+    agentList.push({
+      id: known.id,
+      name: known.name,
+      emoji: known.emoji,
+      role: known.role,
+      status: session ? 'active' : 'idle',
+      model: session?.model || 'unknown',
+      sessionKey: session?.key,
+      pheromoneCount: pheromones.total,
+      highPriorityPheromones: pheromones.highPriority,
+      lastMessage: session ? `Active in ${session.kind}` : undefined,
+      lastActiveAt: session?.updatedAt || new Date(),
+      tokens: session?.tokens,
+      messages: session?.messages
+    });
+  }
+  
+  // Add any additional agents from sessions
+  for (const session of sessions) {
+    if (!agentList.find(a => a.id === session.agentName)) {
+      const pheromones = countPheromones(session.agentName);
+      agentList.push({
+        id: session.agentName,
+        name: session.agentName,
+        emoji: getAgentEmoji(session.agentName),
+        role: 'Unknown',
+        status: 'active',
+        model: session.model,
+        sessionKey: session.key,
+        pheromoneCount: pheromones.total,
+        highPriorityPheromones: pheromones.highPriority,
+        lastMessage: `Active in ${session.kind}`,
+        lastActiveAt: session.updatedAt,
+        tokens: session.tokens,
+        messages: session.messages
+      });
+    }
+  }
+  
+  return agentList.sort((a, b) => {
+    // Sort by status (active first), then by high priority pheromones
+    if (a.status === 'active' && b.status !== 'active') return -1;
+    if (b.status === 'active' && a.status !== 'active') return 1;
+    return b.highPriorityPheromones - a.highPriorityPheromones;
+  });
+}
+
+/**
+ * Get details for a specific agent
+ */
+export async function getAgent(agentId: string): Promise<Agent | null> {
+  const agents = await getAgents();
+  return agents.find(a => a.id === agentId) || null;
+}
+
+/**
+ * Wake an agent (run their cron job)
+ */
+export async function wakeAgent(agentId: string): Promise<boolean> {
+  try {
+    // Map agent IDs to cron job names
+    const cronMap: { [key: string]: string } = {
+      'trendspotter': 'trendspotter-ai',
+      'dr-mito': 'dr-mito-wake',
+      'wordsmith': 'wordsmith-process'
+    };
+    
+    const cronId = cronMap[agentId];
+    if (!cronId) {
+      console.log(`No cron job found for agent ${agentId}`);
+      return false;
+    }
+    
+    execSync(`openclaw cron run ${cronId}`, {
+      encoding: 'utf-8',
+      timeout: 30000
+    });
+    
+    return true;
+  } catch (e) {
+    console.error(`Failed to wake agent ${agentId}:`, e);
+    return false;
+  }
+}
+
+/**
+ * Kill a session
+ */
+export async function killSession(sessionKey: string): Promise<boolean> {
+  try {
+    // Note: OpenClaw may not have a direct kill command
+    // This is a placeholder for future implementation
+    console.log(`Kill session requested: ${sessionKey}`);
+    return false;
+  } catch (e) {
+    console.error(`Failed to kill session ${sessionKey}:`, e);
+    return false;
+  }
+}
+
+/**
+ * Get recent messages from a session
+ */
+export async function getSessionMessages(sessionKey: string): Promise<string[]> {
+  try {
+    // This would require OpenClaw to support message retrieval
+    // For now, return empty array
+    return [];
+  } catch (e) {
+    console.error(`Failed to get messages for ${sessionKey}:`, e);
+    return [];
+  }
+}
+
+[{'getAgentActivities()': "Promise<any[]> {\n  try {\n    const result = execSync('openclaw sessions list --json 2>/dev/null || echo", '\', {\n      encoding: \'utf-8\',\n      timeout: 10000\n    });\n    const data = JSON.parse(result);\n    \n    if (!data.sessions || !Array.isArray(data.sessions)) {\n      return [];\n    }\n    \n    // Transform sessions into activities\n    const activities: any[] = [];\n    data.sessions.forEach((session: any) => {\n      const agentName = extractAgentName(session);\n      activities.push({\n        agentName: agentName,\n        action: `Active in ${session.kind || \'session\'}`,\n        timestamp: session.updatedAt ? new Date(session.updatedAt) : new Date(),\n        sessionKey: session.sessionId || session.key || \'unknown\'\n      });\n    });\n    \n    // Sort by timestamp (newest first)\n    return activities.sort((a, b) => \n      new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()\n    );\n  } catch (e) {\n    console.error(\'Failed to get agent activities:\', e);\n    return [];\n  }\n}\n\n/**\n * Get cron jobs list\n */\nexport async function getCronJobs(): Promise<any[]> {\n  try {\n    const result = execSync(\'openclaw cron list --json 2>/dev/null || echo "[]': {'encoding': 'utf-8', 'timeout': 10000}, 'jobs': ', e);\n    return [];\n  }\n}\n\n/**\n * Get recent cron job runs\n */\nexport async function getCronJobRuns(jobId: string, limit: number = 10): Promise<any[]> {\n  try {\n    const result = execSync(`openclaw cron runs ${jobId} --limit ${limit} --json 2>/dev/null || echo "[]"`, {\n      encoding: \'utf-8', 'timeout': 10000}, {'jobId}': 'e);\n    return [];'}, {'{}': {'encoding': 'utf-8', 'timeout': 10000}, 'gatewayStatus': "data.gateway?.status === 'running' ? 'running' : 'stopped'", 'connectedNodes': 'data.nodes ? data.nodes.length : 0', 'lastHeartbeat': 'data.gateway?.lastHeartbeat ? new Date(data.gateway.lastHeartbeat) : new Date()'}, {'status': ", e);\n    return {\n      gatewayStatus: 'unknown", 'connectedNodes': 0, 'lastHeartbeat': 'new Date()'}, {'encoding': 'utf-8', 'timeout': 30000}, {'jobId}': 'e);\n    return false;'}, [], {'[]': {'encoding': 'utf-8', 'timeout': 10000}, 'agentUsage': {'key': 'string]: { inputTokens: number; outputTokens: number; sessions: number'}}, {}, {'inputTokens': 0, 'outputTokens': 0, 'sessions': 0}, ["agentName].inputTokens += inputTokens;\n      agentUsage[agentName].outputTokens += outputTokens;\n      agentUsage[agentName].sessions += 1;\n    });\n    \n    // Convert to array with cost calculations\n    // Cost: $2.50/1M input tokens, $7.50/1M output tokens\n    const usageData = Object.entries(agentUsage).map(([agentId, usage]) => ({\n      agentId,\n      agentName: agentId,\n      inputTokens: usage.inputTokens,\n      outputTokens: usage.outputTokens,\n      cost: (usage.inputTokens / 1000000) * 2.50 + (usage.outputTokens / 1000000) * 7.50,\n      date: new Date()\n    }));\n    \n    return usageData;\n  } catch (e) {\n    console.error('Failed to get token usage:', e);\n    return [];\n  }\n}"]]

@@ -1,0 +1,60 @@
+{
+  "$schema": "https://www.raycast.com/schemas/extension.json",
+  "name": "agent-observatory",
+  "title": "Agent Observatory",
+  "description": "Monitor your OpenClaw agent squad — status, pheromones, and live sessions",
+  "icon": "icon.png",
+  "author": "jad",
+  "license": "MIT",
+  "commands": [
+    {
+      "name": "index",
+      "title": "Agent Observatory",
+      "description": "View agent status, pheromones, and active sessions",
+      "mode": "view"
+    },
+    {
+      "name": "pheromones",
+      "title": "View Pheromones",
+      "description": "Quick access to pheromone inbox",
+      "mode": "view"
+    },
+    {
+      "name": "activity-feed",
+      "title": "Activity Feed",
+      "description": "Real-time stream of agent activities",
+      "mode": "view"
+    },
+    {
+      "name": "task-queue",
+      "title": "Task Queue",
+      "description": "View cron jobs and their execution status",
+      "mode": "view"
+    },
+    {
+      "name": "token-spend",
+      "title": "Token Spend",
+      "description": "Daily token usage and cost estimates",
+      "mode": "view"
+    },
+    {
+      "name": "system-status",
+      "title": "System Status",
+      "description": "Gateway status and node information",
+      "mode": "view"
+    }
+  ],
+  "dependencies": {
+    "@raycast/api": "^1.64.0",
+    "@raycast/utils": "^1.10.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.8.10",
+    "typescript": "^5.2.2"
+  },
+  "scripts": {
+    "build": "ray build -e dist",
+    "dev": "ray develop",
+    "fix-lint": "ray lint --fix"
+  }
+}
